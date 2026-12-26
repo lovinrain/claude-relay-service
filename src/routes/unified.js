@@ -391,49 +391,63 @@ router.post('/v1/chat/completions', authenticateApiKey, async (req, res) => {
   }
 })
 
-router.post('/v1/responses', authenticateApiKey, async (req, res) => {
-  try {
-    const requestedModel = req.body?.model || ''
-    const backend = detectBackendFromModel(requestedModel)
-    if (backend !== 'grok') {
-      return res.status(400).json({
-        error: {
-          message:
-            'Unified /v1/responses currently supports Grok models only. Use /grok/v1 or /openai/v1/responses for other backends.',
-          type: 'invalid_request_error',
-          code: 'unsupported_model'
-        }
-      })
+router.post(
+  '/v1/responses',
+  (req, res, next) => {
+    const requestedModel = typeof req.body?.model === 'string' ? req.body.model : ''
+    if (
+      req.baseUrl?.toLowerCase() === '/openai' &&
+      detectBackendFromModel(requestedModel) !== 'grok'
+    ) {
+      return next('route')
     }
-    if (!apiKeyService.hasPermission(req.apiKey.permissions, 'grok')) {
-      return res.status(403).json({
-        error: {
-          message: 'This API key does not have permission to access Grok',
-          type: 'permission_denied',
-          code: 'permission_denied'
-        }
-      })
-    }
-    const grokScheduler = require('../services/scheduler/grokScheduler')
-    const grokRelayService = require('../services/relay/grokRelayService')
-    const sessionHash = req.body?.session_id
-      ? require('crypto').createHash('sha256').update(String(req.body.session_id)).digest('hex')
-      : null
-    const account = await grokScheduler.selectAccount(req.apiKey, sessionHash)
-    return grokRelayService.handleRequest(req, res, account, req.apiKey)
-  } catch (error) {
-    logger.error('❌ OpenAI responses error:', error)
-    if (!res.headersSent) {
-      res.status(error.statusCode || 500).json({
-        error: {
-          message: error.message || 'Internal server error',
-          type: 'server_error',
-          code: 'internal_error'
-        }
-      })
+    return next()
+  },
+  authenticateApiKey,
+  async (req, res) => {
+    try {
+      const requestedModel = req.body?.model || ''
+      const backend = detectBackendFromModel(requestedModel)
+      if (backend !== 'grok') {
+        return res.status(400).json({
+          error: {
+            message:
+              'Unified /v1/responses currently supports Grok models only. Use /grok/v1 or /openai/v1/responses for other backends.',
+            type: 'invalid_request_error',
+            code: 'unsupported_model'
+          }
+        })
+      }
+      if (!apiKeyService.hasPermission(req.apiKey.permissions, 'grok')) {
+        return res.status(403).json({
+          error: {
+            message: 'This API key does not have permission to access Grok',
+            type: 'permission_denied',
+            code: 'permission_denied'
+          }
+        })
+      }
+      const grokScheduler = require('../services/scheduler/grokScheduler')
+      const grokRelayService = require('../services/relay/grokRelayService')
+      const sessionHash = req.body?.session_id
+        ? require('crypto').createHash('sha256').update(String(req.body.session_id)).digest('hex')
+        : null
+      const account = await grokScheduler.selectAccount(req.apiKey, sessionHash)
+      return grokRelayService.handleRequest(req, res, account, req.apiKey)
+    } catch (error) {
+      logger.error('❌ OpenAI responses error:', error)
+      if (!res.headersSent) {
+        res.status(error.statusCode || 500).json({
+          error: {
+            message: error.message || 'Internal server error',
+            type: 'server_error',
+            code: 'internal_error'
+          }
+        })
+      }
     }
   }
-})
+)
 
 // 🔄 OpenAI 兼容的 completions 端点（传统格式，智能后端路由）
 router.post('/v1/completions', authenticateApiKey, async (req, res) => {
